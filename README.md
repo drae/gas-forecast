@@ -73,7 +73,7 @@ These days are neither fitted nor scored:
 
 - the thermostat was off for 6 hours or more (you were away)
 - no heating at all on a day with a 2-day mean below 12 °C (heating off, or missing data)
-- windows or doors were open for 30 minutes or more while heating was wanted (thermostat on and set to 12 °C or more;
+- windows or doors were open for 15 minutes or more while heating was wanted (thermostat on and set to 12 °C or more;
   spells under 5 minutes don't count). The recorder keeps state history for about 10 days, so the integration keeps
   its own count per day.
 

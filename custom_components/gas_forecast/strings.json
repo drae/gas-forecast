@@ -29,7 +29,7 @@
           "hob_humidity": "Fast rises mark hob cooking.",
           "electricity_power": "A long high load during a kitchen rise means the electric oven, not the hob.",
           "wind_speed": "Observed wind; draughts cost more on windy cold days. The forecast comes from the weather entity.",
-          "openings": "Contact sensors (on = open). A day with 30+ minutes open while heating is wanted is left out of the fit.",
+          "openings": "Contact sensors (on = open). A day with 15+ minutes open while heating is wanted is left out of the fit.",
           "local_temperature": "A sensor at the house (e.g. in the garden). The model learns on it; forecasts are the weather entity's plus the learned difference."
         }
       }
@@ -87,7 +87,7 @@
           "hob_humidity": "Fast rises mark hob cooking.",
           "electricity_power": "A long high load during a kitchen rise means the electric oven, not the hob.",
           "wind_speed": "Observed wind; draughts cost more on windy cold days. The forecast comes from the weather entity.",
-          "openings": "Contact sensors (on = open). A day with 30+ minutes open while heating is wanted is left out of the fit.",
+          "openings": "Contact sensors (on = open). A day with 15+ minutes open while heating is wanted is left out of the fit.",
           "local_temperature": "A sensor at the house (e.g. in the garden). The model learns on it; forecasts are the weather entity's plus the learned difference."
         }
       }

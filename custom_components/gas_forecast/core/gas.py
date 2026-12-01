@@ -19,7 +19,7 @@ LOOKBACK = 6       # days in the weighted temperature
 BASELINE_DAYS = 14   # non-heating gas (hot water, hob) averaged over this many split days
 FIRST_HEATING_KWH = 5.0  # the card rule: fit from the first day of the window at or above this
 COLD_OFF_T2 = 12.0       # a cold day with no heating at all is an away day or missing data
-OPEN_MINUTES = 30        # windows or doors open this long while heating is wanted: the day isn't the weather's
+OPEN_MINUTES = 15        # open this long while heating is wanted and the thermostat (by the kitchen/hall door) feels it
 DRIFT_TAU = 10.0         # days: how fast the level correction forgets; 2023-26 replay: seasonal bias ~0, MAE flat
 DRIFT_DAYS = 14
 

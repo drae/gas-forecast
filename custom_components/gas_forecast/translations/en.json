@@ -17,7 +17,9 @@
           "weather": "Weather forecast",
           "shower_humidity": "Shower room humidity",
           "hob_humidity": "Kitchen humidity",
-          "electricity_power": "Electricity power"
+          "electricity_power": "Electricity power",
+          "wind_speed": "Wind speed",
+          "openings": "Windows and doors"
         },
         "data_description": {
           "outdoor_temperature_fallback": "Used for days the main sensor has no statistics.",
@@ -26,6 +28,8 @@
           "shower_humidity": "Fast rises mark showers, so the gas they use counts as hot water.",
           "hob_humidity": "Fast rises mark hob cooking.",
           "electricity_power": "A long high load during a kitchen rise means the electric oven, not the hob.",
+          "wind_speed": "Observed wind; draughts cost more on windy cold days. The forecast comes from the weather entity.",
+          "openings": "Contact sensors (on = open). A day with 30+ minutes open while heating is wanted is left out of the fit.",
           "local_temperature": "A sensor at the house (e.g. in the garden). The model learns on it; forecasts are the weather entity's plus the learned difference."
         }
       }
@@ -71,7 +75,9 @@
           "weather": "Weather forecast",
           "shower_humidity": "Shower room humidity",
           "hob_humidity": "Kitchen humidity",
-          "electricity_power": "Electricity power"
+          "electricity_power": "Electricity power",
+          "wind_speed": "Wind speed",
+          "openings": "Windows and doors"
         },
         "data_description": {
           "outdoor_temperature_fallback": "Used for days the main sensor has no statistics.",
@@ -80,6 +86,8 @@
           "shower_humidity": "Fast rises mark showers, so the gas they use counts as hot water.",
           "hob_humidity": "Fast rises mark hob cooking.",
           "electricity_power": "A long high load during a kitchen rise means the electric oven, not the hob.",
+          "wind_speed": "Observed wind; draughts cost more on windy cold days. The forecast comes from the weather entity.",
+          "openings": "Contact sensors (on = open). A day with 30+ minutes open while heating is wanted is left out of the fit.",
           "local_temperature": "A sensor at the house (e.g. in the garden). The model learns on it; forecasts are the weather entity's plus the learned difference."
         }
       }

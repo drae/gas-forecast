@@ -11,7 +11,7 @@ Every hour it:
 1. Reads hourly statistics for gas, outdoor temperature and (optionally) heating time, from 1 September (the start of the heating season).
 2. Fits each candidate model on the days before today.
 3. Forecasts today and every day to the end of the month (at least 10 days) from the weather entity's forecast. A day the recorded and hourly forecast hours cover gets their mean, measured like the recorded days. Other days get the daily forecast's (high + low) / 2, and after the forecast runs out, the last week's mean temperature.
-4. Scores every model, keeps the one with the lowest error and exposes the result.
+4. Adds each model's level correction (the drift, below), scores every model, keeps the one with the lowest error and exposes the result.
 
 ## Models
 
@@ -32,9 +32,11 @@ before (weights fall by e per day, over 6 days), because the house holds heat:
 | `bayes` | Base fitted, the whole season with older days fading (half-life 21 days), and a prior of 1.5 ± 3 kWh/day and a slope of 4.8 ± 1 kWh per degree-day (winter 25/26), so it gives sensible answers from the first days of the season and when the weather turns colder than anything it has seen |
 | `bayes_heating` | As `bayes`, but fitted on heating gas only (from the gas split), plus the last 14 days' average hot water and hob gas. Scored on total gas like the others |
 | `bayes_curve` | As `bayes`, plus `q × d²`: each degree colder costs a little more than the last (the boiler condenses less, free heat matters less, cold days are windier). Prior slope 4.2 ± 1 and q 0.07 ± 0.04 (winter 25/26) |
+| `curve_wind` | As `bayes_curve`, plus draughts: `c × d × (wind / usual wind − 1)`. Infiltration grows with the wind and costs in proportion to the temperature difference. Prior c 0 ± 0.5. Needs a wind sensor; fitted on days with wind |
 
-Window sun, wind, indoor temperature, electricity use and hours with the heating off were tested as extra inputs
-(2025/26 and autumn 2026 backtests) and left out: none improved the forecast. The indoor temperature follows the
+Window sun, indoor temperature, electricity use and hours with the heating off were tested as extra inputs
+(2025/26 and autumn 2026 backtests) and left out: none improved the forecast. Wind as draughts (above) fits a positive
+coefficient in both winters; its gain in the November 2026 backtest was small. The indoor temperature follows the
 heating rather than driving it; electricity tracks being at home more than it adds heat.
 
 ### Local temperature
@@ -44,11 +46,24 @@ wall it's on, the sun on it. With one set, the models learn on it, and forecasts
 learned difference (local minus weather, the mean over the last 30 days with at least 7). Today's measured hours
 come from the local sensor. In the autumn 2026 backtest this cut the error from 3.4 to 2.9 kWh/day.
 
+### Drift
+
+The house's level moves through the winter faster than the fit follows: stored summer warmth runs down and the sun
+fades in autumn, and the reverse in spring. Each forecast adds the recent errors (on observed weather), weighted by
+exp(−age / 10 days) over 14 days. Over the 2023–26 winters this took the seasonal bias from +1.2 (Oct–Dec) and
+−0.9 kWh/day (Jan–Mar) to about 0, with the same mean absolute error. Boost days don't count towards it.
+
+### Heating gas
+
+Hot water, cooking and boost are your choices, not the weather's, so on days with a reliable gas split the models are
+scored on heating gas less boost, against the forecast less the usual (14-day) hot water and hob gas. Days without a
+split are scored on total gas. The forecast still covers all the gas; `heating_today` and `usual_other` show its parts.
+
 ### Scoring
 
 - Each model's forecast for today is saved the first time it is made each day from the hourly forecast. Once the day is over, it is compared with what the meter recorded. Without an hourly forecast nothing is saved, since a (high + low) / 2 midpoint is not the daily mean the model is fitted on.
 - Until there are enough saved forecasts, days earlier in the season are scored by refitting on the days before each one and forecasting it with the temperature that was actually recorded.
-- The model with the lowest mean absolute error over the last 28 scored days (at least 14 of them) becomes active. A new model takes over only if it is at least 5% better.
+- The model with the lowest mean absolute error on observed weather over the last 28 scored days (at least 14 of them) becomes active, so every candidate is measured alike. A new model takes over only if it is at least 5% better.
 
 ### Days that are left out
 
@@ -56,6 +71,9 @@ These days are neither fitted nor scored:
 
 - the thermostat was off for 6 hours or more (you were away)
 - no heating at all on a day with a 2-day mean below 12 °C (heating off, or missing data)
+- windows or doors were open for 30 minutes or more while heating was wanted (thermostat on and set to 12 °C or more;
+  spells under 5 minutes don't count). The recorder keeps state history for about 10 days, so the integration keeps
+  its own count per day.
 
 ## Gas split
 
@@ -98,10 +116,10 @@ Each is a kWh `sum`, so it works in the energy dashboard and in statistics graph
 
 | Entity | State | Attributes |
 | --- | --- | --- |
-| `sensor.gas_forecast_today` | whole-day gas forecast for today, kWh | `forecast` (list of `date`, `kwh`, `weather`: `forecast` or `recent`), `hourly_share` (share of a day's gas in each hour over the last 14 days), `model`, `coefficients`, `local_offset` |
-| `sensor.gas_forecast_expected_today` | gas used so far today plus the forecast's usual share for the rest of the day, kWh. Follows the meter and is updated every 5 minutes | `used` (gas so far today), `forecast` |
-| `sensor.gas_forecast_error` | the active model's mean absolute error over the last 28 days, kWh/day | `model`, `models` (each model's 14- and 28-day error and day counts) |
-| `sensor.gas_forecast_heating_today` | heating gas so far today, kWh | `boost` (heating gas while boost was on), `kw` (learned rates), `days` (the split for each of the last 35 days: `heating`, `hot_water`, `taps` (part of `hot_water`), `hob`, `boost`, `gas`, `reliable`), `yesterday`, `yesterday_reliable` |
+| `sensor.gas_forecast_today` | whole-day gas forecast for today, kWh | `heating_today` (its heating part), `usual_other` (the usual hot water and hob gas), `drift`, `open_today` (minutes open while heating was wanted), `forecast` (list of `date`, `kwh`, `heating`, `weather`: `forecast` or `recent`), `hourly_share` (share of a day's gas in each hour over the last 14 days), `model`, `coefficients`, `local_offset` |
+| `sensor.gas_forecast_expected_today` | gas used so far today plus the forecast's usual share for the rest of the day, kWh. Follows the meter and is updated every 5 minutes | `used` (gas so far today), `forecast`, `heating_forecast`, `usual_other` |
+| `sensor.gas_forecast_error` | the active model's mean absolute error over the last 28 days (heating gas where split), kWh/day | `model`, `models` (each model's 14- and 28-day error, 28-day bias, its error on observed weather (`model28`) and day counts) |
+| `sensor.gas_forecast_heating_today` | heating gas so far today, kWh | `boost` (heating gas while boost was on), `kw` (learned rates), `days` (the split for each of the last 35 days: `heating`, `hot_water`, `taps` (part of `hot_water`), `hob`, `boost`, `gas`, `reliable`, `expected`, `open`), `yesterday`, `yesterday_reliable` |
 | `sensor.gas_forecast_hot_water_today` | hot water gas so far today, kWh | `shower` and `taps` (its two parts), `events` (showers and taps today), `yesterday`, `yesterday_reliable` |
 | `sensor.gas_forecast_hob_today` | hob gas so far today, kWh | `events` (hob sessions today), `yesterday`, `yesterday_reliable` |
 | `sensor.gas_forecast_boost_today` | the part of heating gas so far today used while boost was on, kWh | `yesterday`, `yesterday_reliable` |
@@ -134,6 +152,8 @@ Go to **Settings > Devices & services > Add integration > Gas forecast**, then p
 | Shower room humidity | Optional, several allowed; turns on the gas split |
 | Kitchen humidity | Optional, several allowed |
 | Electricity power | Optional; whole-house power, to tell an electric oven from the hob |
+| Wind speed | Optional; an observed wind sensor with statistics, for `curve_wind`. Forecast wind comes from the weather entity, converted to the sensor's unit: the hourly forecast's mean where it covers the day, else the daily figure × 0.73 (Google's daily wind runs ~1.37× the day's mean) |
+| Windows and doors | Optional, several allowed; contact sensors (on = open). Needs the thermostat |
 
 All of these can be changed later under **Configure**.
 

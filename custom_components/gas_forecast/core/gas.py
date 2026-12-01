@@ -12,11 +12,16 @@ from .model import Day, Model
 PRIOR = {'a': (1.5, 3.0), 'b': (4.8, 1.0)}
 PRIOR_HEATING = {'a': (0.0, 1.0), 'b': (4.8, 1.0)}
 PRIOR_CURVE = {'a': (1.5, 3.0), 'b': (4.2, 1.0), 'q': (0.07, 0.04)}
+# wind term per degree-day at double the usual wind: 2025/26 and 2026/27 both fit about +0.3..+1 kWh
+PRIOR_WIND = {**PRIOR_CURVE, 'c': (0.0, 0.5)}
 MEMORY_DAYS = 1.0  # time constant of the outdoor temperature's fading memory
 LOOKBACK = 6       # days in the weighted temperature
 BASELINE_DAYS = 14   # non-heating gas (hot water, hob) averaged over this many split days
 FIRST_HEATING_KWH = 5.0  # the card rule: fit from the first day of the window at or above this
 COLD_OFF_T2 = 12.0       # a cold day with no heating at all is an away day or missing data
+OPEN_MINUTES = 30        # windows or doors open this long while heating is wanted: the day isn't the weather's
+DRIFT_TAU = 10.0         # days: how fast the level correction forgets; 2023-26 replay: seasonal bias ~0, MAE flat
+DRIFT_DAYS = 14
 
 
 def make(name: str) -> Model:
@@ -30,17 +35,20 @@ def make(name: str) -> Model:
         return Model(fit_base=True, window=None, half_life=21, prior=PRIOR_HEATING)
     if name == 'bayes_curve':
         return Model(fit_base=True, window=None, half_life=21, prior=PRIOR_CURVE, curve=True)
+    if name == 'curve_wind':
+        return Model(fit_base=True, window=None, half_life=21, prior=PRIOR_WIND, curve=True, wind=True)
     raise ValueError(name)
 
 
-CANDIDATES = ('ols15', 'change_point', 'bayes', 'bayes_heating', 'bayes_curve')
+CANDIDATES = ('ols15', 'change_point', 'bayes', 'bayes_heating', 'bayes_curve', 'curve_wind')
 
 
 @dataclass
 class Rec:
     gas: float | None       # kWh
     t: float | None         # daily mean outdoor temperature, °C
-    excluded: bool = False  # away or heating off: not fitted, not scored
+    excluded: bool = False  # away, heating off or windows open: not fitted, not scored
+    wind: float | None = None
 
 
 def season_start(d: dt.date) -> dt.date:
@@ -49,12 +57,14 @@ def season_start(d: dt.date) -> dt.date:
 
 
 def build(gas: dict, temp: dict, heat_hours: dict | None, away: dict | None,
-          away_minutes: int = 360) -> dict[dt.date, Rec]:
+          away_minutes: int = 360, wind: dict | None = None, opened: dict | None = None) -> dict[dt.date, Rec]:
     recs = {}
     for k in sorted(set(gas) | set(temp)):
-        r = Rec(gas.get(k), temp.get(k))
+        r = Rec(gas.get(k), temp.get(k), wind=(wind or {}).get(k))
         prev = temp.get(k - dt.timedelta(days=1))
         if away and away.get(k, 0) >= away_minutes:
+            r.excluded = True
+        elif opened and opened.get(k, 0) >= OPEN_MINUTES:
             r.excluded = True
         elif heat_hours is not None and k in heat_hours and heat_hours[k] == 0 and r.t is not None \
                 and prev is not None and (r.t + prev) / 2 < COLD_OFF_T2:
@@ -93,7 +103,7 @@ def training(recs: dict, name: str, day: dt.date) -> list[Day]:
         r, temp = recs[k], temp_of(recs, k)
         if temp is None:
             continue
-        out.append(Day(gas=None if r.excluded else r.gas, temp=temp, age=(day - k).days))
+        out.append(Day(gas=None if r.excluded else r.gas, temp=temp, age=(day - k).days, wind=r.wind))
     if name == 'ols15':
         out = [d for d in out if d.age <= 30]
         hot = [d.age for d in out if d.gas is not None and d.gas >= FIRST_HEATING_KWH]
@@ -108,7 +118,7 @@ def reliable(split_day: dict | None) -> bool:
 
 def heating_recs(recs: dict, splits: dict) -> dict[dt.date, Rec]:
     """Heating-only gas on days with a reliable split; other days are left out."""
-    return {k: Rec(splits[k]['heating'] if reliable(splits.get(k)) else None, r.t, r.excluded)
+    return {k: Rec(splits[k]['heating'] if reliable(splits.get(k)) else None, r.t, r.excluded, r.wind)
             for k, r in recs.items()}
 
 
@@ -116,6 +126,30 @@ def baseline(splits: dict, day: dt.date) -> float | None:
     days = [splits[k]['gas'] - splits[k]['heating'] for k in sorted(splits, reverse=True)
             if k < day and reliable(splits[k])][:BASELINE_DAYS]
     return sum(days) / len(days) if len(days) >= 3 else None
+
+
+def target_error(recs: dict, splits: dict, k: dt.date, forecast: float) -> float | None:
+    """Heating gas (less boost) minus the forecast's heating part on days with a reliable split, else total gas
+    minus the forecast; None for days that aren't scored. Hot water, cooking and boost are the household's, not the
+    weather's."""
+    r = recs.get(k)
+    if not r or r.excluded or r.gas is None:
+        return None
+    s, base = splits.get(k), baseline(splits, k)
+    if reliable(s) and base is not None:
+        return s['heating'] - s.get('boost_heating', 0.0) - (forecast - base)
+    return r.gas - forecast
+
+
+def drift(residuals: dict[dt.date, float], day: dt.date, splits: dict | None = None) -> float:
+    """Level correction for `day`: recent residuals weighted by exp(-age / DRIFT_TAU). Boost days are left out:
+    boost is a choice, not the house."""
+    pairs = [(v, (day - k).days) for k, v in residuals.items() if 1 <= (day - k).days <= DRIFT_DAYS
+             and not (splits and splits.get(k, {}).get('boost_heating', 0.0) > 0.1)]
+    if not pairs:
+        return 0.0
+    w = [math.exp(-age / DRIFT_TAU) for _, age in pairs]
+    return sum(wi * v for wi, (v, _) in zip(w, pairs)) / sum(w)
 
 
 def fitted(recs: dict, name: str, day: dt.date, splits: dict | None = None) -> Model | None:
@@ -131,7 +165,7 @@ def fitted(recs: dict, name: str, day: dt.date, splits: dict | None = None) -> M
 
 def proxy_forecasts(recs: dict, name: str, start: dt.date, end: dt.date,
                     splits: dict | None = None) -> dict[dt.date, float]:
-    """Rolling origin: fit on days before D, forecast D with D's observed temperature."""
+    """Rolling origin: fit on days before D, forecast D with D's observed weather (raw, before the drift)."""
     out = {}
     k = start
     while k <= end:
@@ -139,18 +173,28 @@ def proxy_forecasts(recs: dict, name: str, start: dt.date, end: dt.date,
         if r and temp is not None:
             m = fitted(recs, name, k, splits)
             if m:
-                out[k] = m.predict(temp)
+                out[k] = m.predict(temp, r.wind)
         k += dt.timedelta(days=1)
     return out
 
 
-def errors(recs: dict, issued: dict[dt.date, float], today: dt.date, days: int) -> list[float]:
-    """Actual minus forecast for scored days in the last `days` before today."""
+def residuals(recs: dict, raw: dict[dt.date, float], splits: dict) -> dict[dt.date, float]:
+    return {k: e for k, f in raw.items() if (e := target_error(recs, splits, k, f)) is not None}
+
+
+def drifted(recs: dict, raw: dict[dt.date, float], splits: dict) -> dict[dt.date, float]:
+    """Raw proxies plus each day's drift from the residuals before it."""
+    res = residuals(recs, raw, splits)
+    return {k: f + drift(res, k, splits) for k, f in raw.items()}
+
+
+def errors(recs: dict, issued: dict[dt.date, float], today: dt.date, days: int,
+           splits: dict | None = None) -> list[float]:
+    """Actual minus forecast (heating-only where split) for scored days in the last `days` before today."""
     out = []
     for k, f in issued.items():
-        r = recs.get(k)
-        if r and not r.excluded and r.gas is not None and today - dt.timedelta(days=days) <= k < today:
-            out.append(r.gas - f)
+        if today - dt.timedelta(days=days) <= k < today and (e := target_error(recs, splits or {}, k, f)) is not None:
+            out.append(e)
     return out
 
 
@@ -159,8 +203,9 @@ def mae(errs: list[float]) -> float | None:
 
 
 def choose(scores: dict[str, dict], current: str | None, min_days: int = 14, margin: float = 0.05) -> str:
-    """Lowest 28-day MAE wins; the current model is kept unless beaten by `margin`."""
-    ok = {n: s['mae28'] for n, s in scores.items() if s['mae28'] is not None and s['days28'] >= min_days}
+    """Lowest 28-day MAE on observed weather wins (every candidate measured alike); the current model is kept unless
+    beaten by `margin`."""
+    ok = {n: s['model28'] for n, s in scores.items() if s['model28'] is not None and s['model_days28'] >= min_days}
     if not ok:
         return current or 'bayes'
     best = min(ok, key=ok.get)

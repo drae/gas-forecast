@@ -57,7 +57,8 @@ class GasForecastSensor(_Base):
     @property
     def extra_state_attributes(self):
         d = self.coordinator.data
-        return {k: d.get(k) for k in ('model', 'coefficients', 'local_offset', 'forecast', 'hourly_share', 'updated')}
+        return {k: d.get(k) for k in ('heating_today', 'usual_other', 'drift', 'open_today', 'model', 'coefficients',
+                                      'local_offset', 'forecast', 'hourly_share', 'updated')}
 
 
 class GasExpectedTodaySensor(_Base):
@@ -101,11 +102,13 @@ class GasExpectedTodaySensor(_Base):
     @property
     def extra_state_attributes(self):
         used = self._used()
-        return {'used': round(used, 3) if used is not None else None, 'forecast': self.coordinator.data.get('today')}
+        d = self.coordinator.data
+        return {'used': round(used, 3) if used is not None else None, 'forecast': d.get('today'),
+                'heating_forecast': d.get('heating_today'), 'usual_other': d.get('usual_other')}
 
 
 class GasForecastErrorSensor(_Base):
-    """Mean absolute error of the active model over the last 28 scored days."""
+    """Mean absolute error of the active model over the last 28 scored days: heating gas where the split has it."""
     _attr_icon = 'mdi:target-variant'
     _unrecorded_attributes = frozenset({'models'})
 

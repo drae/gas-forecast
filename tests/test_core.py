@@ -103,10 +103,10 @@ def test_ols15_window_starts_at_first_heating_day():
 
 
 def test_choose_keeps_current_unless_clearly_beaten():
-    s = lambda m: {'mae28': m, 'days28': 20}
+    s = lambda m: {'model28': m, 'model_days28': 20}
     assert gas.choose({'ols15': s(2.0), 'bayes': s(1.95)}, 'ols15') == 'ols15'
     assert gas.choose({'ols15': s(2.0), 'bayes': s(1.8)}, 'ols15') == 'bayes'
-    assert gas.choose({'ols15': {'mae28': 1.0, 'days28': 3}}, None) == 'bayes'
+    assert gas.choose({'ols15': {'model28': 1.0, 'model_days28': 3}}, None) == 'bayes'
 
 
 def test_hour_means_need_the_whole_day():
@@ -159,3 +159,65 @@ def test_expected_total_adds_the_usual_rest_of_the_day():
     assert data.expected_total(30.0, 20.0, share, at(18, 30)) == pytest.approx(20.0 + 6.0)
     assert data.expected_total(30.0, 40.0, share, at(23)) == pytest.approx(40.0)
     assert data.expected_total(30.0, 5.0, None, at(12)) == 30.0
+
+
+def test_wind_model_recovers_draughts():
+    rng = np.random.default_rng(3)
+    temps, winds = rng.uniform(0, 14, 90), rng.uniform(2, 12, 90)
+    ref = float(np.mean(winds))
+    gas_of = lambda t, w: 2.0 + 4.0 * max(0, 14 - t) + 0.05 * max(0, 14 - t) ** 2 + 0.8 * max(0, 14 - t) * (w / ref - 1)
+    days = [Day(gas=gas_of(t, w), temp=float(t), wind=float(w)) for t, w in zip(temps, winds)]
+    m = Model(fit_base=True, window=None, curve=True, wind=True)
+    assert m.fit(days)
+    assert m.wind_ref == pytest.approx(ref) and m.c == pytest.approx(0.8, abs=1e-6)
+    assert m.predict(4.0, 2 * ref) == pytest.approx(gas_of(4.0, 2 * ref))
+    assert m.predict(4.0) == pytest.approx(gas_of(4.0, ref))  # no wind value: the usual wind
+
+
+def test_target_error_is_heating_only_where_split():
+    day = dt.date(2026, 11, 20)
+    splits = {day - dt.timedelta(days=i): {'heating': 20.0, 'gas': 21.0, 'reliable': True} for i in range(1, 6)}
+    splits[day] = {'heating': 30.0, 'boost_heating': 4.0, 'gas': 36.0, 'reliable': True}  # 6 kWh not heating
+    recs = {day: gas.Rec(36.0, 8.0)}
+    # forecast 30 = 29 heating + the 1 kWh usual other gas; heating less boost is 26
+    assert gas.target_error(recs, splits, day, 30.0) == pytest.approx(26.0 - 29.0)
+    assert gas.target_error({day: gas.Rec(36.0, 8.0)}, {}, day, 30.0) == pytest.approx(6.0)
+    assert gas.target_error({day: gas.Rec(36.0, 8.0, excluded=True)}, splits, day, 30.0) is None
+
+
+def test_drift_weights_recent_days_and_skips_boost():
+    day = dt.date(2026, 11, 30)
+    res = {day - dt.timedelta(days=i): 3.0 for i in range(1, 15)}
+    assert gas.drift(res, day) == pytest.approx(3.0)
+    res[day - dt.timedelta(days=1)] = 30.0
+    boosted = {day - dt.timedelta(days=1): {'boost_heating': 8.0}}
+    assert gas.drift(res, day, boosted) == pytest.approx(3.0)
+    assert gas.drift(res, day) > 3.0
+    assert gas.drift({day - dt.timedelta(days=20): 5.0}, day) == 0.0
+
+
+def test_open_window_day_is_excluded():
+    k = dt.date(2026, 11, 28)
+    recs = gas.build({k: 45.0}, {k: 6.0}, None, None, opened={k: gas.OPEN_MINUTES})
+    assert recs[k].excluded
+    assert not gas.build({k: 45.0}, {k: 6.0}, None, None, opened={k: 10.0})[k].excluded
+
+
+def test_open_minutes_count_only_while_heating_is_wanted():
+    t = lambda h, m=0: dt.datetime(2026, 11, 28, h, m, tzinfo=TZ).timestamp()
+    end = t(23)
+    back = [(t(0), False), (t(19, 6), True), (t(19, 12), False), (t(19, 18), True), (t(20, 14), False)]
+    front = [(t(0), False), (t(9), True), (t(9, 2), False)]  # a 2-minute pass through the door
+    window = [(t(0), False), (t(18), True), (t(19, 30), False)]
+    wanted = [(t(0), False), (t(17), True), (t(22), False)]
+    out = data.open_minutes([back, front, window], wanted, end, TZ)
+    # window 18:00-19:30 joined with the back door to 20:14 (the 6-minute spell overlaps the window)
+    assert out == {dt.date(2026, 11, 28): pytest.approx(134.0)}
+    # heating at 7 °C (away): nothing counts
+    assert data.open_minutes([back], [(t(0), False)], end, TZ) == {}
+
+
+def test_open_minutes_split_at_midnight():
+    t = lambda d, h: dt.datetime(2026, 11, d, h, tzinfo=TZ).timestamp()
+    out = data.open_minutes([[(t(28, 23), True), (t(29, 1), False)]], [(t(28, 0), True)], t(29, 12), TZ)
+    assert out == {dt.date(2026, 11, 28): pytest.approx(60.0), dt.date(2026, 11, 29): pytest.approx(60.0)}

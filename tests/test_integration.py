@@ -114,7 +114,7 @@ async def test_setup_forecasts_and_scores(hass: HomeAssistant):
 
     err = hass.states.get('sensor.gas_forecast_error')
     assert float(err.state) < 0.5
-    assert set(err.attributes['models']) == {'ols15', 'change_point', 'bayes', 'bayes_heating', 'bayes_curve'}
+    assert set(err.attributes['models']) == set(gas.CANDIDATES)
 
     # Away tracking: off then back on accumulates minutes for today
     coordinator = entry.runtime_data
@@ -395,3 +395,103 @@ async def test_expected_today_follows_the_meter(hass: HomeAssistant):
     assert float(st.state) == pytest.approx(12.5 + rest, abs=0.05)
     assert st.attributes['used'] == pytest.approx(12.5)
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+WIND_REF, WIND_C = 8.0, 0.8  # synthetic draughts: c per degree-day at double the usual wind
+
+
+def wind_of(day: dt.date) -> float:
+    """Wind in mph, varying on a different cycle from the temperature."""
+    return WIND_REF * (1 + 0.5 * math.sin(day.toordinal() / 3))
+
+
+def synthetic_wind(hass, start, end, ids, period, units, types):
+    """The synthetic statistics plus a wind sensor, with gas that rises on windy cold days."""
+    out = synthetic(hass, start, end, ids, period, units, types)
+    tz = dt_util.get_default_time_zone()
+    total, gas_rows, wind_rows = 0.0, [], []
+    for r in out['sensor.gas']:
+        local = dt.datetime.fromtimestamp(r['start'], tz)
+        d = local.date()
+        if local.hour == 7:
+            dd = max(0.0, BASE - model_temp(d))
+            total += A + B * dd + WIND_C * dd * (wind_of(d) / WIND_REF - 1)
+        gas_rows.append({'start': r['start'], 'sum': total, 'state': 1000.0 + total})
+        wind_rows.append({'start': r['start'], 'mean': wind_of(d)})
+    out['sensor.gas'], out['sensor.wind'] = gas_rows, wind_rows
+    return out
+
+
+async def test_wind_term_learns_and_forecasts_in_the_sensor_unit(hass: HomeAssistant):
+    """The weather forecasts wind in km/h, the sensor reads mph: the forecast wind is converted to the sensor's."""
+    await hass.config.async_update(time_zone='Europe/London')
+    hass.states.async_set('weather.home', 'cloudy', {'wind_speed_unit': 'km/h'})
+    hass.states.async_set('sensor.wind', '8', {'unit_of_measurement': 'mph'})
+
+    async def handler(call):
+        today = dt_util.now().date()
+        kmh = lambda d: wind_of(d) * 1.609344
+        if call.data['type'] == 'hourly':
+            t0 = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+            return {'weather.home': {'forecast': [
+                {'datetime': t.isoformat(), 'temperature': temp_of(dt_util.as_local(t).date()),
+                 'wind_speed': kmh(dt_util.as_local(t).date())}
+                for t in (t0 + dt.timedelta(hours=i) for i in range(24))]}}
+        return {'weather.home': {'forecast': [
+            {'datetime': dt_util.start_of_local_day(today + dt.timedelta(days=i)).isoformat(),
+             'temperature': temp_of(today + dt.timedelta(days=i)) + 3, 'templow': temp_of(today + dt.timedelta(days=i)) - 3,
+             'wind_speed': kmh(today + dt.timedelta(days=i))} for i in range(10)]}}
+    hass.services.async_register('weather', 'get_forecasts', handler, supports_response=SupportsResponse.ONLY)
+    entry = MockConfigEntry(domain=DOMAIN, data={**CONF, 'wind_speed': 'sensor.wind'})
+    entry.add_to_hass(hass)
+    with patch('custom_components.gas_forecast.coordinator.statistics_during_period', side_effect=synthetic_wind):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    c = entry.runtime_data
+    m = gas.fitted(_wind_recs(), 'curve_wind', dt_util.now().date())
+    assert m.c > 0.3
+    today = dt_util.now().date()
+    dd = max(0.0, BASE - model_temp(today))
+    # today's issued wind forecast is the hourly mean, in mph
+    want = A + B * dd + WIND_C * dd * (wind_of(today) / WIND_REF - 1)
+    assert c.saved['issued']['curve_wind'][today.isoformat()] == pytest.approx(want, abs=0.6)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def _wind_recs():
+    """Records built from the synthetic wind statistics, for checking a fit."""
+    from custom_components.gas_forecast.core import data
+    tz = dt_util.get_default_time_zone()
+    now = dt_util.utcnow()
+    st = synthetic_wind(None, now - dt.timedelta(days=120), None,
+                        ['sensor.gas', 'sensor.outdoor', 'sensor.heating_time'], 'hour', None, None)
+    return gas.build(data.daily_from_sum(st['sensor.gas'], tz), data.daily_mean(st['sensor.outdoor'], tz), None, None,
+                     wind=data.daily_mean(st['sensor.wind'], tz))
+
+
+async def test_openings_count_minutes_while_heating_is_wanted(hass: HomeAssistant, freezer):
+    from homeassistant.components.recorder import get_instance
+    from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
+
+    from custom_components.gas_forecast.coordinator import GasForecastCoordinator
+    await hass.config.async_update(time_zone='Europe/London')
+    entry = MockConfigEntry(domain=DOMAIN, data={**CONF, 'openings': ['binary_sensor.back', 'binary_sensor.front']})
+    entry.add_to_hass(hass)
+    tz = dt_util.get_default_time_zone()
+    t0 = dt.datetime(2026, 11, 28, 17, 0, tzinfo=tz)
+    steps = [
+        (0, 'climate.thermostat', 'auto', {'temperature': 19.0}),
+        (0, 'binary_sensor.back', 'off', None), (0, 'binary_sensor.front', 'off', None),
+        (60, 'binary_sensor.front', 'on', None), (62, 'binary_sensor.front', 'off', None),   # 2 min: a pass
+        (138, 'binary_sensor.back', 'on', None), (194, 'binary_sensor.back', 'off', None),   # 56 min
+        (200, 'climate.thermostat', 'auto', {'temperature': 7.0}),                            # away
+        (210, 'binary_sensor.back', 'on', None), (300, 'binary_sensor.back', 'off', None),   # not wanted
+    ]
+    for minute, eid, state, attrs in steps:
+        freezer.move_to(t0 + dt.timedelta(minutes=minute))
+        hass.states.async_set(eid, state, attrs)
+        await async_wait_recording_done(hass)
+    freezer.move_to(t0 + dt.timedelta(minutes=320))
+    c = GasForecastCoordinator(hass, entry)
+    out = await get_instance(hass).async_add_executor_job(c._openings, t0 - dt.timedelta(hours=1), tz)
+    assert out == {dt.date(2026, 11, 28): pytest.approx(56.0)}

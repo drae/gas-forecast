@@ -94,3 +94,40 @@ def expected_total(forecast: float, used: float, share: list[float] | None, now:
         return max(forecast, used)
     done = sum(share[:now.hour]) + share[now.hour] * (now.minute + now.second / 60) / 60
     return used + forecast * max(0.0, 1.0 - done)
+
+
+def _spans(states: list[tuple[float, bool]], end: float, min_len: float = 0.0) -> list[tuple[float, float]]:
+    """(from, to) spans where the state is True, from timestamped states; spans shorter than `min_len` dropped."""
+    out = []
+    for (t, on), (t2, _) in zip(states, [*states[1:], (end, None)]):
+        if on and t2 - t >= min_len:
+            if out and out[-1][1] >= t:
+                out[-1] = (out[-1][0], t2)
+            else:
+                out.append((t, t2))
+    return [s for s in out if s[1] - s[0] >= min_len]
+
+
+def open_minutes(openings: list[list[tuple[float, bool]]], wanted: list[tuple[float, bool]], end: float,
+                 tz: ZoneInfo, min_spell: float = 300.0) -> dict[dt.date, float]:
+    """Minutes per local day with any window or door open while heating is wanted.
+
+    Each sensor's open spells shorter than `min_spell` seconds don't count (walking through a door)."""
+    spans = sorted(s for states in openings for s in _spans(states, end, min_spell))
+    merged: list[tuple[float, float]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    heat = _spans(wanted, end)
+    out: dict[dt.date, float] = defaultdict(float)
+    for a, b in merged:
+        for h0, h1 in heat:
+            t, stop = max(a, h0), min(b, h1)
+            while t < stop:
+                d = _local(t, tz).date()
+                nxt = min(stop, dt.datetime.combine(d + dt.timedelta(days=1), dt.time(), tz).timestamp())
+                out[d] += (nxt - t) / 60
+                t = nxt
+    return dict(out)

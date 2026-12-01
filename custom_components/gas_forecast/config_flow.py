@@ -8,7 +8,8 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (CONF_CLIMATE, CONF_GAS, CONF_HEATING_TIME, CONF_HOB_HUMIDITY, CONF_LOCAL, CONF_OUTDOOR,
-                    CONF_OUTDOOR_FALLBACK, CONF_POWER, CONF_SHOWER_HUMIDITY, CONF_WEATHER, DOMAIN)
+                    CONF_OPENINGS, CONF_OUTDOOR_FALLBACK, CONF_POWER, CONF_SHOWER_HUMIDITY, CONF_WEATHER, CONF_WIND,
+                    DOMAIN)
 
 HUMIDITY = selector.EntitySelector(selector.EntitySelectorConfig(domain='sensor', device_class='humidity', multiple=True))
 SPLIT = {
@@ -25,6 +26,8 @@ SCHEMA = vol.Schema({
     vol.Optional(CONF_HEATING_TIME): selector.EntitySelector(selector.EntitySelectorConfig(domain='sensor')),
     vol.Optional(CONF_CLIMATE): selector.EntitySelector(selector.EntitySelectorConfig(domain='climate')),
     vol.Required(CONF_WEATHER): selector.EntitySelector(selector.EntitySelectorConfig(domain='weather')),
+    vol.Optional(CONF_WIND): selector.EntitySelector(selector.EntitySelectorConfig(domain='sensor', device_class='wind_speed')),
+    vol.Optional(CONF_OPENINGS): selector.EntitySelector(selector.EntitySelectorConfig(domain='binary_sensor', multiple=True)),
     **SPLIT,
 })
 

@@ -33,6 +33,10 @@ class _Base(CoordinatorEntity[GasForecastCoordinator], SensorEntity):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
 
+    @property
+    def available(self) -> bool:
+        return super().available and bool(self.coordinator.data)
+
     def __init__(self, coordinator: GasForecastCoordinator, key: str) -> None:
         super().__init__(coordinator)
         entry = coordinator.config_entry

@@ -498,3 +498,24 @@ async def test_openings_count_minutes_while_heating_is_wanted(hass: HomeAssistan
     c = GasForecastCoordinator(hass, entry)
     out = await get_instance(hass).async_add_executor_job(c._openings, t0 - dt.timedelta(hours=1), tz)
     assert out == {dt.date(2026, 11, 28): pytest.approx(56.0)}
+
+
+async def test_first_refresh_waits_for_startup(hass: HomeAssistant):
+    """Setup doesn't hold up Home Assistant's startup: the refit runs once it has started."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+    await hass.config.async_update(time_zone='Europe/London')
+    await _weather(hass)
+    hass.set_state(CoreState.not_running)
+    entry = MockConfigEntry(domain=DOMAIN, data=CONF)
+    entry.add_to_hass(hass)
+    with patch('custom_components.gas_forecast.coordinator.statistics_during_period', side_effect=synthetic):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get('sensor.gas_forecast_today').state == 'unavailable'
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+    st = hass.states.get('sensor.gas_forecast_today')
+    assert float(st.state) == pytest.approx(A + B * max(0.0, BASE - model_temp(dt_util.now().date())), abs=0.3)
+    assert await hass.config_entries.async_unload(entry.entry_id)

@@ -33,6 +33,7 @@ WORK = ('issued', 'split', 'evidence', 'sums', 'active')  # saved state the refi
 class GasForecastCoordinator(DataUpdateCoordinator[dict]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=dt.timedelta(hours=1), config_entry=entry)
+        self.data: dict = {}  # empty until the first refresh, which runs after startup
         self.conf = {**entry.data, **entry.options}
         self._store = Store(hass, STORE_VERSION, f'{DOMAIN}.{entry.entry_id}')
         # issued: model -> ISO date -> kWh forecast made on that day; away: ISO date -> minutes with heating off;

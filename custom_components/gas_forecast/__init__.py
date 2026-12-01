@@ -3,7 +3,8 @@
 """Gas forecast: forecasts the house's gas use from the weather and scores its own forecasts."""
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.start import async_at_started
 
 from .coordinator import GasForecastCoordinator
 
@@ -15,10 +16,17 @@ type GasForecastConfigEntry = ConfigEntry[GasForecastCoordinator]
 async def async_setup_entry(hass: HomeAssistant, entry: GasForecastConfigEntry) -> bool:
     coordinator = GasForecastCoordinator(hass, entry)
     await coordinator.async_load()
-    await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
+
+    # The first refit reads the season's statistics and history: run it once Home Assistant has started (the weather
+    # entity is ready by then) rather than holding up startup; sensors are unavailable until it lands.
+    @callback
+    def _first(_hass: HomeAssistant) -> None:
+        entry.async_create_task(hass, coordinator.async_refresh(), 'gas_forecast first refresh')
+
+    entry.async_on_unload(async_at_started(hass, _first))
     return True
 
 

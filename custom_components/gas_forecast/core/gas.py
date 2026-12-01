@@ -116,14 +116,20 @@ def reliable(split_day: dict | None) -> bool:
     return bool(split_day) and split_day.get('reliable', False)
 
 
+def weather_heating(split_day: dict) -> float:
+    """Heating gas less boost: the part the weather drives."""
+    return split_day['heating'] - split_day.get('boost_heating', 0.0)
+
+
 def heating_recs(recs: dict, splits: dict) -> dict[dt.date, Rec]:
-    """Heating-only gas on days with a reliable split; other days are left out."""
-    return {k: Rec(splits[k]['heating'] if reliable(splits.get(k)) else None, r.t, r.excluded, r.wind)
+    """Weather-driven heating gas on days with a reliable split; other days are left out."""
+    return {k: Rec(weather_heating(splits[k]) if reliable(splits.get(k)) else None, r.t, r.excluded, r.wind)
             for k, r in recs.items()}
 
 
 def baseline(splits: dict, day: dt.date) -> float | None:
-    days = [splits[k]['gas'] - splits[k]['heating'] for k in sorted(splits, reverse=True)
+    """The usual gas the weather doesn't drive (hot water, hob, boost): mean of the last BASELINE_DAYS split days."""
+    days = [splits[k]['gas'] - weather_heating(splits[k]) for k in sorted(splits, reverse=True)
             if k < day and reliable(splits[k])][:BASELINE_DAYS]
     return sum(days) / len(days) if len(days) >= 3 else None
 
@@ -137,7 +143,7 @@ def target_error(recs: dict, splits: dict, k: dt.date, forecast: float) -> float
         return None
     s, base = splits.get(k), baseline(splits, k)
     if reliable(s) and base is not None:
-        return s['heating'] - s.get('boost_heating', 0.0) - (forecast - base)
+        return weather_heating(s) - (forecast - base)
     return r.gas - forecast
 
 

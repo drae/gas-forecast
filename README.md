@@ -30,7 +30,7 @@ before (weights fall by e per day, over 6 days), because the house holds heat:
 | `ols15` | Least squares, base 15 °C, last 30 days from the first day using 5 kWh or more |
 | `change_point` | Least squares with the base temperature fitted (10–18 °C), last 30 days |
 | `bayes` | Base fitted, the whole season with older days fading (half-life 21 days), and a prior of 1.5 ± 3 kWh/day and a slope of 4.8 ± 1 kWh per degree-day (winter 25/26), so it gives sensible answers from the first days of the season and when the weather turns colder than anything it has seen |
-| `bayes_heating` | As `bayes`, but fitted on heating gas only (from the gas split), plus the last 14 days' average hot water and hob gas. Scored on total gas like the others |
+| `bayes_heating` | As `bayes`, but fitted on heating gas less boost (from the gas split), plus the last 14 days' average hot water, hob and boost gas |
 | `bayes_curve` | As `bayes`, plus `q × d²`: each degree colder costs a little more than the last (the boiler condenses less, free heat matters less, cold days are windier). Prior slope 4.2 ± 1 and q 0.07 ± 0.04 (winter 25/26) |
 | `curve_wind` | As `bayes_curve`, plus draughts: `c × d × (wind / usual wind − 1)`. Infiltration grows with the wind and costs in proportion to the temperature difference. Prior c 0 ± 0.5. Needs a wind sensor; fitted on days with wind |
 
@@ -51,12 +51,14 @@ come from the local sensor. In the autumn 2026 backtest this cut the error from 
 The house's level moves through the winter faster than the fit follows: stored summer warmth runs down and the sun
 fades in autumn, and the reverse in spring. Each forecast adds the recent errors (on observed weather), weighted by
 exp(−age / 10 days) over 14 days. Over the 2023–26 winters this took the seasonal bias from +1.2 (Oct–Dec) and
-−0.9 kWh/day (Jan–Mar) to about 0, with the same mean absolute error. Boost days don't count towards it.
+−0.9 kWh/day (Jan–Mar) to about 0, with about the same mean absolute error (4.82 → 4.86). In November 2026 it took
+the month's total under-forecast from +44 to −3 kWh, with the same daily heating error (3.32 → 3.31). It fixes
+totals, not single days. Boost days don't count towards it.
 
 ### Heating gas
 
 Hot water, cooking and boost are your choices, not the weather's, so on days with a reliable gas split the models are
-scored on heating gas less boost, against the forecast less the usual (14-day) hot water and hob gas. Days without a
+scored on heating gas less boost, against the forecast less the usual (14-day) hot water, hob and boost gas. Days without a
 split are scored on total gas. The forecast still covers all the gas; `heating_today` and `usual_other` show its parts.
 
 ### Scoring
@@ -116,7 +118,7 @@ Each is a kWh `sum`, so it works in the energy dashboard and in statistics graph
 
 | Entity | State | Attributes |
 | --- | --- | --- |
-| `sensor.gas_forecast_today` | whole-day gas forecast for today, kWh | `heating_today` (its heating part), `usual_other` (the usual hot water and hob gas), `drift`, `open_today` (minutes open while heating was wanted), `forecast` (list of `date`, `kwh`, `heating`, `weather`: `forecast` or `recent`), `hourly_share` (share of a day's gas in each hour over the last 14 days), `model`, `coefficients`, `local_offset` |
+| `sensor.gas_forecast_today` | whole-day gas forecast for today, kWh | `heating_today` (its heating part), `usual_other` (the usual hot water, hob and boost gas), `drift`, `open_today` (minutes open while heating was wanted), `forecast` (list of `date`, `kwh`, `heating`, `weather`: `forecast` or `recent`), `hourly_share` (share of a day's gas in each hour over the last 14 days), `model`, `coefficients`, `local_offset` |
 | `sensor.gas_forecast_expected_today` | gas used so far today plus the forecast's usual share for the rest of the day, kWh. Follows the meter and is updated every 5 minutes | `used` (gas so far today), `forecast`, `heating_forecast`, `usual_other` |
 | `sensor.gas_forecast_error` | the active model's mean absolute error over the last 28 days (heating gas where split), kWh/day | `model`, `models` (each model's 14- and 28-day error, 28-day bias, its error on observed weather (`model28`) and day counts) |
 | `sensor.gas_forecast_heating_today` | heating gas so far today, kWh | `boost` (heating gas while boost was on), `kw` (learned rates), `days` (the split for each of the last 35 days: `heating`, `hot_water`, `taps` (part of `hot_water`), `hob`, `boost`, `gas`, `reliable`, `expected`, `open`), `yesterday`, `yesterday_reliable` |

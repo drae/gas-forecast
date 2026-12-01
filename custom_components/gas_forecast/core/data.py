@@ -109,10 +109,13 @@ def _spans(states: list[tuple[float, bool]], end: float, min_len: float = 0.0) -
 
 
 def open_minutes(openings: list[list[tuple[float, bool]]], wanted: list[tuple[float, bool]], end: float,
-                 tz: ZoneInfo, min_spell: float = 300.0) -> dict[dt.date, float]:
-    """Minutes per local day with any window or door open while heating is wanted.
+                 tz: ZoneInfo, min_spell: float = 300.0, rejoin: float = 900.0) -> dict[dt.date, float]:
+    """Minutes per local day with any window or door open when heating was wanted as it opened.
 
-    Each sensor's open spells shorter than `min_spell` seconds don't count (walking through a door)."""
+    Each sensor's open spells shorter than `min_spell` seconds don't count (walking through a door). Wanted is read as
+    an episode begins (openings less than `rejoin` seconds apart are one episode), not during it: an automation may
+    turn the thermostat off while a door is open and back on only after a lag, but the house still loses the heat
+    and the boiler wins it back once the door closes."""
     spans = sorted(s for states in openings for s in _spans(states, end, min_spell))
     merged: list[tuple[float, float]] = []
     for a, b in spans:
@@ -120,14 +123,24 @@ def open_minutes(openings: list[list[tuple[float, bool]]], wanted: list[tuple[fl
             merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
         else:
             merged.append((a, b))
-    heat = _spans(wanted, end)
+    def wanted_at(t: float) -> bool:
+        on = False
+        for t0, v in wanted:
+            if t0 > t:
+                break
+            on = v
+        return on
+
     out: dict[dt.date, float] = defaultdict(float)
-    for a, b in merged:
-        for h0, h1 in heat:
-            t, stop = max(a, h0), min(b, h1)
-            while t < stop:
-                d = _local(t, tz).date()
-                nxt = min(stop, dt.datetime.combine(d + dt.timedelta(days=1), dt.time(), tz).timestamp())
-                out[d] += (nxt - t) / 60
-                t = nxt
+    episode = None  # start of the run of openings this one belongs to (gaps under `rejoin`)
+    for i, (t, stop) in enumerate(merged):
+        if i == 0 or t - merged[i - 1][1] >= rejoin:
+            episode = t
+        if not wanted_at(episode):
+            continue
+        while t < stop:
+            d = _local(t, tz).date()
+            nxt = min(stop, dt.datetime.combine(d + dt.timedelta(days=1), dt.time(), tz).timestamp())
+            out[d] += (nxt - t) / 60
+            t = nxt
     return dict(out)

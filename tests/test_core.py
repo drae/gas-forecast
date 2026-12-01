@@ -215,6 +215,13 @@ def test_open_minutes_count_only_while_heating_is_wanted():
     assert out == {dt.date(2026, 11, 28): pytest.approx(134.0)}
     # heating at 7 °C (away): nothing counts
     assert data.open_minutes([back], [(t(0), False)], end, TZ) == {}
+    # the door-pause automation turns the thermostat off 3 minutes in: the spell still counts in full
+    paused = [(t(0), True), (t(19, 21), False), (t(20, 17), True)]
+    assert data.open_minutes([back], paused, end, TZ) == {dt.date(2026, 11, 28): pytest.approx(62.0)}
+    # the real 28 Nov: paused 19:09 by the first spell, resumed 19:18 just after the door opened again
+    real = [(t(0), True), (t(19, 9), False), (t(19, 18, ), True), (t(19, 21), False), (t(20, 19), True)]
+    late = [(t(0), False), (t(19, 6), True), (t(19, 12), False), (t(19, 17, ), True), (t(20, 14), False)]
+    assert data.open_minutes([late], real, end, TZ) == {dt.date(2026, 11, 28): pytest.approx(63.0)}
 
 
 def test_open_minutes_split_at_midnight():

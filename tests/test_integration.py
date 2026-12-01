@@ -483,7 +483,10 @@ async def test_openings_count_minutes_while_heating_is_wanted(hass: HomeAssistan
         (0, 'climate.thermostat', 'auto', {'temperature': 19.0}),
         (0, 'binary_sensor.back', 'off', None), (0, 'binary_sensor.front', 'off', None),
         (60, 'binary_sensor.front', 'on', None), (62, 'binary_sensor.front', 'off', None),   # 2 min: a pass
-        (138, 'binary_sensor.back', 'on', None), (194, 'binary_sensor.back', 'off', None),   # 56 min
+        (138, 'binary_sensor.back', 'on', None),
+        (141, 'climate.thermostat', 'off', {'temperature': 7.0}),                             # door pause
+        (194, 'binary_sensor.back', 'off', None),                                             # 56 min
+        (197, 'climate.thermostat', 'auto', {'temperature': 19.0}),
         (200, 'climate.thermostat', 'auto', {'temperature': 7.0}),                            # away
         (210, 'binary_sensor.back', 'on', None), (300, 'binary_sensor.back', 'off', None),   # not wanted
     ]

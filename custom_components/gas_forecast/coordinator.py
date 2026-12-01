@@ -47,6 +47,7 @@ class GasForecastCoordinator(DataUpdateCoordinator[dict]):
         self._retry_day: dt.date | None = None
         self._last_fc: tuple[dict[dt.date, float], set[dt.date], dict[dt.date, float]] = ({}, set(), {})
         self._retry_unsub = None
+        self._open_day: dt.date | None = None
 
     async def async_load(self) -> None:
         if stored := await self._store.async_load():
@@ -220,8 +221,10 @@ class GasForecastCoordinator(DataUpdateCoordinator[dict]):
                 if r['start'] >= since and r.get('mean') is not None}
 
     def _open_from(self, today: dt.date) -> dt.date:
-        """Rebuild the whole state history once, then the last two days (an open spell can cross midnight)."""
-        if not self.saved['open']:
+        """The whole state history on the first refresh of each day, else the last two days (a spell can cross
+        midnight)."""
+        if self._open_day != today:
+            self._open_day = today
             return today - dt.timedelta(days=HISTORY_DAYS - 1)
         return today - dt.timedelta(days=1)
 

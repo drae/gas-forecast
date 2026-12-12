@@ -8,7 +8,8 @@ from homeassistant.const import UnitOfEnergy
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import (async_track_state_change_event, async_track_time_change,
+                                         async_track_time_interval)
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
@@ -80,6 +81,8 @@ class GasExpectedTodaySensor(_Base):
         await super().async_added_to_hass()
         self.async_on_remove(async_track_state_change_event(self.hass, self._meter, self._changed))
         self.async_on_remove(async_track_time_interval(self.hass, self._changed, dt.timedelta(minutes=5)))
+        # Unknown from midnight until the new day's refit, rather than yesterday's total
+        self.async_on_remove(async_track_time_change(self.hass, self._changed, hour=0, minute=0, second=1))
 
     @callback
     def _changed(self, _event: Event[EventStateChangedData] | dt.datetime) -> None:

@@ -10,7 +10,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.gas_forecast.const import DOMAIN
 from custom_components.gas_forecast.core import gas
@@ -518,4 +518,32 @@ async def test_first_refresh_waits_for_startup(hass: HomeAssistant):
         await hass.async_block_till_done()
     st = hass.states.get('sensor.gas_forecast_today')
     assert float(st.state) == pytest.approx(A + B * max(0.0, BASE - model_temp(dt_util.now().date())), abs=0.3)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_new_day_refits_just_after_midnight(hass: HomeAssistant, freezer):
+    """Today's sensors leave yesterday at midnight and pick up the new day minutes later, not at the hourly refresh."""
+    await hass.config.async_update(time_zone='Europe/London')
+    tz = dt_util.get_default_time_zone()
+    freezer.move_to(dt.datetime(2026, 12, 11, 23, 31, 30, tzinfo=tz))
+    await _weather(hass)
+    entry = MockConfigEntry(domain=DOMAIN, data=CONF)
+    entry.add_to_hass(hass)
+    with patch('custom_components.gas_forecast.coordinator.statistics_during_period', side_effect=synthetic):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        c = entry.runtime_data
+        assert c.data['date'] == '2026-12-11'
+        hass.states.async_set('sensor.gas', str(c.data['midnight_reading'] + 30.0))
+        await hass.async_block_till_done()
+        assert hass.states.get('sensor.gas_forecast_expected_today').state != 'unknown'
+        freezer.move_to(dt.datetime(2026, 12, 12, 0, 0, 30, tzinfo=tz))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert hass.states.get('sensor.gas_forecast_expected_today').state == 'unknown'
+        freezer.move_to(dt.datetime(2026, 12, 12, 0, 2, 5, tzinfo=tz))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert c.data['date'] == '2026-12-12'
+        assert hass.states.get('sensor.gas_forecast_today').attributes['forecast'][0]['date'] == '2026-12-12'
     assert await hass.config_entries.async_unload(entry.entry_id)

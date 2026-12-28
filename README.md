@@ -97,6 +97,9 @@ When a slot holds more than one use, its gas is shared in proportion to each one
 
 - **Rates are learned** from clean evidence: slots with heating only, and showers, taps or hob sessions with nothing else happening. They are pooled over 30 days and start from 17 kW (heating), 14 kW (shower), 17 kW (tap) and 1.3 kW (hob).
 - **Flat meter:** the meter reports its total every few minutes and only changes when gas is burnt. A reading books the slots since the meter last reported the old total unchanged, which is normally just its own half hour.
+- **Meter link down:** a display cut off from the meters repeats its last values, which looks like a flat meter. With an
+  electricity power sensor set, 15 minutes or more stuck on one power value marks the gas reading as stale, and the
+  first reading afterwards is shared over the slots since the link dropped.
 - **Late readings:** a reading that books several slots at once (the meter went quiet) is shared by their expected gas. If the activity can't explain it, the day is flagged as lumped.
 - **Reliable days** are the ones the heating-only model fits on. A day counts when it is complete, not lumped, and its slots add up to within 0.5 kWh of the meter's daily total.
 

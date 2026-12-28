@@ -331,7 +331,8 @@ class GasForecastCoordinator(DataUpdateCoordinator[dict]):
         old = [v for d, v in saved['evidence'].items()
                if d < first.isoformat() and d >= (today - dt.timedelta(days=EVIDENCE_DAYS)).isoformat()]
         kw = split.kw_from(old)
-        slots = split.build_slots(hist['start'], now.timestamp(), hist['gas'], hist['climate'], evs, kw)
+        slots = split.build_slots(hist['start'], now.timestamp(), hist['gas'], hist['climate'], evs, kw,
+                                  split.frozen(hist['power']))
         for d in [d for d in saved['evidence'] if d >= first.isoformat()]:
             del saved['evidence'][d]
         for d, ev in split.evidence(slots, evs, tz).items():

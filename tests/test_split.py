@@ -265,3 +265,34 @@ def test_unchanged_report_just_after_the_half_hour_keeps_its_slot():
     gas = [(t - 3 * 3600, 0.0, t + 1810), (t + 1827, 0.6)]
     slots = split.build_slots(t - 3 * 3600, t + 3600, gas, [(t - 3 * 3600, 'idle', 'none')], [], KW)
     assert {k for k, s in slots.items() if s.gas} == {t}
+
+
+# 19 Dec 2026: the display lost the meters 17:29-18:34 and kept repeating 8273.016 while the boiler ran
+GAS_19 = [(ts('2026-12-19T16:31:06'), 8271.386, ts('2026-12-19T16:58:00')),
+          (ts('2026-12-19T17:00:16'), 8273.016, ts('2026-12-19T18:33:56')),
+          (ts('2026-12-19T18:34:36'), 8281.456, ts('2026-12-19T19:58:00')),
+          (ts('2026-12-19T20:00:26'), 8282.416, ts('2026-12-19T20:28:00'))]
+CLIMATE_19 = [(ts('2026-12-19T16:23:19'), 'heating', 'none'), (ts('2026-12-19T16:34:34'), 'idle', 'none'),
+              (ts('2026-12-19T17:01:34'), 'heating', 'none'),
+              (ts('2026-12-19T17:39:49'), 'idle', 'none'), (ts('2026-12-19T19:52:34'), 'heating', 'none'),
+              (ts('2026-12-19T19:57:04'), 'idle', 'none')]
+POWER_19 = [(ts('2026-12-19T17:20:00'), 0.460, 0.504), (ts('2026-12-19T17:25:00'), 0.484, 0.585),
+            *((ts('2026-12-19T17:30:00') + 300 * i, 0.585, 0.585) for i in range(12)),
+            (ts('2026-12-19T18:30:00'), 0.565, 0.585), (ts('2026-12-19T18:35:00'), 0.420, 0.440)]
+
+
+def test_frozen_power_marks_the_link_down():
+    assert split.frozen(POWER_19) == [(ts('2026-12-19T17:30:00'), ts('2026-12-19T18:30:00'))]
+    one = [(ts('2026-12-23T09:05:00'), 0.38, 0.4), (ts('2026-12-23T09:10:00'), 0.393, 0.393),
+           (ts('2026-12-23T09:15:00'), 0.3, 0.4)]
+    assert split.frozen(one) == [] and split.frozen(None) == []
+
+
+def test_burn_while_the_link_is_down_stays_heating():
+    span = ts('2026-12-19T16:30'), ts('2026-12-19T20:30')
+    before = split.build_slots(*span, GAS_19, CLIMATE_19, [], KW)
+    assert split.daily(before, KW, TZ)[dt.date(2026, 12, 19)]['taps'] == pytest.approx(8.44)
+    slots = split.build_slots(*span, GAS_19, CLIMATE_19, [], KW, split.frozen(POWER_19))
+    assert slots[ts('2026-12-19T17:00')].gas + slots[ts('2026-12-19T17:30')].gas == pytest.approx(8.44)
+    day = split.daily(slots, KW, TZ)[dt.date(2026, 12, 19)]
+    assert day['taps'] == 0 and not day['lumped']

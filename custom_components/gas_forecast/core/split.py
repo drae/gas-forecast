@@ -41,6 +41,10 @@ KETTLE_STEAM = 300  # a kitchen rise that starts while the kettle boils and peak
 STEAM_PEAK = 450
 STEAM_RISE = 10
 
+# A display cut off from the meters keeps repeating its last values. The house's power never holds still to the watt,
+# so this many 5-minute buckets with one unchanging value mean the gas reading was stale too.
+FROZEN_BUCKETS = 3
+
 # Priors (kW) and their weight in hours of evidence. A tap runs the burner flat out with no mixing down,
 # and a short draw also pays for heating the exchanger and pipes: 25 Oct basin fill 0.647 kWh in 140 s.
 PRIOR_KW = {'heat': (17.0, 1.0), 'dhw': (14.0, 0.25), 'tap': (17.0, 0.1), 'hob': (1.3, 0.3)}
@@ -142,6 +146,23 @@ def kettles(power: list[tuple]) -> list[tuple[float, float]]:
             run = [(t, m, mx)] if mx >= KETTLE_KW else []
     if run and len(run) <= KETTLE_BUCKETS:
         out.append((run[0][0], run[-1][0] + 300))
+    return out
+
+
+def frozen(power: list[tuple] | None) -> list[tuple[float, float]]:
+    """Spells when the meter link was down, from (start, mean, max) buckets stuck on one value."""
+    out, run = [], []
+    for t, m, mx in sorted(p for p in power or [] if len(p) > 2 and p[2] is not None):
+        if abs(mx - m) > 1e-6:
+            run = []
+            continue
+        if run and (t - run[-1][0] > 300 or abs(mx - run[-1][1]) > 1e-6):
+            run = []
+        run.append((t, mx))
+        if len(run) == FROZEN_BUCKETS:
+            out.append((run[0][0], t + 300))
+        elif len(run) > FROZEN_BUCKETS:
+            out[-1] = (out[-1][0], t + 300)
     return out
 
 
@@ -252,8 +273,8 @@ def _minus(xs, ys):
 
 
 def build_slots(t0: float, t1: float, gas: list[tuple], climate: list[tuple[float, str, str]],
-                evs: list[Event], kw: dict[str, float]) -> dict[float, Slot]:
-    """Slots in [t0, t1) with activity seconds and the gas booked for them."""
+                evs: list[Event], kw: dict[str, float], stale: list[tuple] = ()) -> dict[float, Slot]:
+    """Slots in [t0, t1) with activity seconds and the gas booked for them. `stale`: spells with the meter link down."""
     t0 = int(t0 // SLOT) * SLOT
     slots = {k: Slot(k) for k in range(int(t0), int(t1), SLOT)}
     heat = _intervals([(t, a == 'heating') for t, a, _ in climate], t0, t1)
@@ -273,13 +294,16 @@ def build_slots(t0: float, t1: float, gas: list[tuple], climate: list[tuple[floa
     # Each reading books the slots since the meter last reported the previous value: a flat meter burnt nothing.
     # It always books at least the half hour before it, which may have ended just before an unchanged report.
     # Without report times the gas may belong to any slot since the previous reading.
+    # A report from a stale spell proves nothing: the last good one came just before it. The first reading after the
+    # link returns can take until the next half hour.
     single = set()
     for (p, v0, *seen), (u, v1, *_) in zip(gas, gas[1:]):
         delta = v1 - v0
         if delta <= 0:
             continue
         if seen and seen[0] is not None:
-            p = max(p, min(seen[0], u - SLOT))
+            good = min([seen[0], u - SLOT] + [a - 300 for a, b in stale if a <= seen[0] <= b + SLOT])
+            p = max(p, good)
         covered = [k for k in range(int(p // SLOT) * SLOT, int(u // SLOT) * SLOT, SLOT) if k in slots]
         if not covered:
             continue
